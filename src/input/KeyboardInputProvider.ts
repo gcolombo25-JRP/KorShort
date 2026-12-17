@@ -69,10 +69,13 @@ export class KeyboardInputProvider implements ISkaterInputProvider {
     this.simRollDeg = THREE.MathUtils.lerp(this.simRollDeg, targetRoll, Math.min(1, dt * 8));
 
     // J / L -> Alternating Yaw twist for stride & crossover
-    let targetYaw = 0;
-    if (this.keys.has('KeyJ')) targetYaw = -cfg.yawCadenceThresholdDeg * 1.8;
-    else if (this.keys.has('KeyL')) targetYaw = cfg.yawCadenceThresholdDeg * 1.8;
-    this.simYawDeg = THREE.MathUtils.lerp(this.simYawDeg, targetYaw, Math.min(1, dt * 16));
+    if (this.keys.has('KeyJ')) {
+      this.simYawDeg = -(cfg.yawCadenceThresholdDeg * 2.5 + cfg.yawDeadzoneDeg);
+    } else if (this.keys.has('KeyL')) {
+      this.simYawDeg = cfg.yawCadenceThresholdDeg * 2.5 + cfg.yawDeadzoneDeg;
+    } else {
+      this.simYawDeg = THREE.MathUtils.lerp(this.simYawDeg, 0, Math.min(1, dt * 14));
+    }
 
     const processed = this.math.processDirectAngles(
       this.simRollDeg,
@@ -105,10 +108,14 @@ export class KeyboardInputProvider implements ISkaterInputProvider {
 
   private readonly onKeyDown = (ev: KeyboardEvent): void => {
     this.keys.add(ev.code);
-    if (ev.code === 'Space' && !ev.repeat) {
+    const cfg = this.getConfig();
+    if (ev.code === 'KeyJ' && !ev.repeat) {
+      this.simYawDeg = -(cfg.yawCadenceThresholdDeg * 2.5 + cfg.yawDeadzoneDeg);
+    } else if (ev.code === 'KeyL' && !ev.repeat) {
+      this.simYawDeg = cfg.yawCadenceThresholdDeg * 2.5 + cfg.yawDeadzoneDeg;
+    } else if (ev.code === 'Space' && !ev.repeat) {
       this.lungePending = true;
-    }
-    if (ev.code === 'KeyC' && !ev.repeat) {
+    } else if (ev.code === 'KeyC' && !ev.repeat) {
       this.calibrateZero();
     }
   };

@@ -11,8 +11,47 @@ import { DebugHud } from './ui/DebugHud';
 import { SkaterVisualController } from './visual/SkaterVisualController';
 import { buildTrackScene } from './visual/TrackSceneBuilder';
 
-const appEl = document.getElementById('app');
-if (!appEl) throw new Error('Missing #app container');
+const rawAppEl = document.getElementById('app');
+if (!rawAppEl) throw new Error('Missing #app container');
+const appEl: HTMLElement = rawAppEl;
+
+let landscapeLocked = false;
+
+async function lockLandscapeMode(): Promise<void> {
+  landscapeLocked = true;
+  applyViewportSize();
+  try {
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen();
+    }
+  } catch {
+    // Fullscreen may be blocked on iOS Safari; CSS fallback handles it
+  }
+  try {
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (orientation: string) => Promise<void>;
+    };
+    if (orientation && typeof orientation.lock === 'function') {
+      await orientation.lock('landscape');
+    }
+  } catch {
+    // OS orientation lock not supported on this browser; CSS fallback keeps layout wide
+  }
+}
+
+function isSoftwareRotated(): boolean {
+  return landscapeLocked && window.innerHeight > window.innerWidth;
+}
+
+function applyViewportSize(): void {
+  const rotated = isSoftwareRotated();
+  appEl.classList.toggle('force-landscape', rotated);
+  const w = rotated ? window.innerHeight : window.innerWidth;
+  const h = rotated ? window.innerWidth : window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
 
 let presetId: SensitivityPresetId = 'handheld';
 let config: TuningConfig = clonePreset(presetId);
@@ -42,12 +81,16 @@ void keyboardInput.start();
 const hud = new DebugHud(appEl, config, {
   onCalibrate: () => activeInput.calibrateZero(),
   onRequestGyro: async () => {
+    await lockLandscapeMode();
     const state = await gyroInput.start();
     if (state === 'granted') {
       activeInput = gyroInput;
       gyroInput.calibrateZero();
       hud.syncPresetLabel(presetId, activeInput.name);
     }
+  },
+  onLockLandscape: () => {
+    void lockLandscapeMode();
   },
   onTogglePreset: () => {
     presetId = presetId === 'handheld' ? 'tvRemote' : 'handheld';
@@ -73,11 +116,8 @@ const hud = new DebugHud(appEl, config, {
 
 hud.syncPresetLabel(presetId, activeInput.name);
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+window.addEventListener('resize', applyViewportSize);
+window.addEventListener('orientationchange', applyViewportSize);
 
 let lastTime = performance.now();
 function animate(now: number): void {

@@ -1,0 +1,9 @@
+{
+  "name": "KorShort — 코리아 숏트랙",
+  "short_name": "KorShort",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0a1526",
+  "theme_color": "#0b1628"
+}

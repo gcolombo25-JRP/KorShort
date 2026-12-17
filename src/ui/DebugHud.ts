@@ -5,6 +5,7 @@ import type { SkaterState } from '../physics/SkaterPhysics';
 export interface HudCallbacks {
   onCalibrate: () => void;
   onRequestGyro: () => void;
+  onLockLandscape: () => void;
   onTogglePreset: () => void;
   onToggleInputSource: () => void;
   onResetRace: () => void;
@@ -38,6 +39,7 @@ export class DebugHud {
         <div class="hud-stat"><span class="lbl">TIME</span><strong id="hud-time">0.00s</strong></div>
         <div class="hud-actions">
           <button id="btn-gyro" class="btn accent">자이로 켜기</button>
+          <button id="btn-landscape" class="btn">가로 고정</button>
           <button id="btn-cal" class="btn">영점 보정</button>
           <button id="btn-preset" class="btn">휴대 5-15°</button>
           <button id="btn-mode" class="btn">KEY</button>
@@ -100,6 +102,7 @@ export class DebugHud {
 
     this.q('#btn-cal').addEventListener('click', cb.onCalibrate);
     this.gyroBtn.addEventListener('click', cb.onRequestGyro);
+    this.q('#btn-landscape').addEventListener('click', cb.onLockLandscape);
     this.presetBtn.addEventListener('click', cb.onTogglePreset);
     this.modeBtn.addEventListener('click', cb.onToggleInputSource);
     this.q('#btn-reset').addEventListener('click', cb.onResetRace);

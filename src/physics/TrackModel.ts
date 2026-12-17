@@ -13,14 +13,14 @@ export interface TrackSample {
 /**
  * Standard 111.12m ISU Short-Track Oval:
  * Two 28.85m straights + two 180-degree curves of radius ~8.502m.
- * Racing direction is counter-clockwise (left turns).
+ * Racing direction is strictly counter-clockwise (left turns in Three.js Y-up).
  */
 export class TrackModel {
   public readonly straightLength = 28.85;
   public readonly totalLength = 111.12;
   public readonly curveRadius = (111.12 - 2 * 28.85) / (2 * Math.PI); // ~8.502m
   public readonly curveArcLength = Math.PI * this.curveRadius;
-  public readonly trackWidth = 6.5; // usable lane width outside blocks
+  public readonly trackWidth = 6.5;
 
   public wrapS(s: number): number {
     const m = s % this.totalLength;
@@ -41,31 +41,31 @@ export class TrackModel {
     let isCorner = false;
 
     if (s < L) {
-      // Straight 1 (Home straight, +Z)
-      const z = -halfStraight + s;
+      // Straight 1 (Home straight, moving -Z so left turn is -X)
+      const z = halfStraight - s;
       centerPos.set(R, 0, z);
-      tangent.set(0, 0, 1);
+      tangent.set(0, 0, -1);
       inward.set(-1, 0, 0);
     } else if (s < L + C) {
-      // Corner 1 (Top curve, turning left)
+      // Corner 1 (Top curve, turning left counter-clockwise)
       const theta = ((s - L) / C) * Math.PI;
-      centerPos.set(R * Math.cos(theta), 0, halfStraight + R * Math.sin(theta));
-      tangent.set(-Math.sin(theta), 0, Math.cos(theta)).normalize();
-      inward.set(-Math.cos(theta), 0, -Math.sin(theta)).normalize();
+      centerPos.set(R * Math.cos(theta), 0, -halfStraight - R * Math.sin(theta));
+      tangent.set(-Math.sin(theta), 0, -Math.cos(theta)).normalize();
+      inward.set(-Math.cos(theta), 0, Math.sin(theta)).normalize();
       curvature = 1 / R;
       isCorner = true;
     } else if (s < 2 * L + C) {
-      // Straight 2 (Back straight, -Z)
-      const z = halfStraight - (s - (L + C));
+      // Straight 2 (Back straight, moving +Z so left turn is +X)
+      const z = -halfStraight + (s - (L + C));
       centerPos.set(-R, 0, z);
-      tangent.set(0, 0, -1);
+      tangent.set(0, 0, 1);
       inward.set(1, 0, 0);
     } else {
-      // Corner 2 (Bottom curve, turning left)
+      // Corner 2 (Bottom curve, turning left counter-clockwise)
       const theta = Math.PI + ((s - (2 * L + C)) / C) * Math.PI;
-      centerPos.set(R * Math.cos(theta), 0, -halfStraight + R * Math.sin(theta));
-      tangent.set(-Math.sin(theta), 0, Math.cos(theta)).normalize();
-      inward.set(-Math.cos(theta), 0, -Math.sin(theta)).normalize();
+      centerPos.set(R * Math.cos(theta), 0, halfStraight - R * Math.sin(theta));
+      tangent.set(-Math.sin(theta), 0, -Math.cos(theta)).normalize();
+      inward.set(-Math.cos(theta), 0, Math.sin(theta)).normalize();
       curvature = 1 / R;
       isCorner = true;
     }

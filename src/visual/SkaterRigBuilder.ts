@@ -72,14 +72,14 @@ export function buildSkaterRig(): SkaterRig {
   visor.position.set(0, 0.59, 0.17);
   torsoPivot.add(visor);
 
-  // Articulated Arms
-  const leftArm = createArm(-0.23, suitBlue, gloveMat);
-  const rightArm = createArm(0.23, suitBlue, gloveMat);
+  // Articulated Arms (+X is skater's left in Three.js Object3D.lookAt +Z forward)
+  const leftArm = createArm(0.23, suitBlue, gloveMat);
+  const rightArm = createArm(-0.23, suitBlue, gloveMat);
   torsoPivot.add(leftArm.shoulder, rightArm.shoulder);
 
   // Articulated Legs (Thigh -> Knee -> Shin -> Boot -> Long Steel Blade)
-  const leftLeg = createLeg(-0.11, suitBlue, suitWhite, gloveMat, steelMat);
-  const rightLeg = createLeg(0.11, suitBlue, suitWhite, gloveMat, steelMat);
+  const leftLeg = createLeg(0.11, suitBlue, suitWhite, gloveMat, steelMat);
+  const rightLeg = createLeg(-0.11, suitBlue, suitWhite, gloveMat, steelMat);
   pelvis.add(leftLeg.hip, rightLeg.hip);
 
   // Ice contact indicator ring

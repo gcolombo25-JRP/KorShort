@@ -7,6 +7,7 @@ export interface TrackSample {
   outwardNormal: THREE.Vector3;
   curvature: number;
   isCorner: boolean;
+  cornerProgress: number;
   s: number;
 }
 
@@ -39,6 +40,7 @@ export class TrackModel {
     const inward = new THREE.Vector3();
     let curvature = 0;
     let isCorner = false;
+    let cornerProgress = 0;
 
     if (s < L) {
       // Straight 1 (Home straight, moving -Z so left turn is -X)
@@ -48,7 +50,8 @@ export class TrackModel {
       inward.set(-1, 0, 0);
     } else if (s < L + C) {
       // Corner 1 (Top curve, turning left counter-clockwise)
-      const theta = ((s - L) / C) * Math.PI;
+      cornerProgress = (s - L) / C;
+      const theta = cornerProgress * Math.PI;
       centerPos.set(R * Math.cos(theta), 0, -halfStraight - R * Math.sin(theta));
       tangent.set(-Math.sin(theta), 0, -Math.cos(theta)).normalize();
       inward.set(-Math.cos(theta), 0, Math.sin(theta)).normalize();
@@ -62,7 +65,8 @@ export class TrackModel {
       inward.set(1, 0, 0);
     } else {
       // Corner 2 (Bottom curve, turning left counter-clockwise)
-      const theta = Math.PI + ((s - (2 * L + C)) / C) * Math.PI;
+      cornerProgress = (s - (2 * L + C)) / C;
+      const theta = Math.PI + cornerProgress * Math.PI;
       centerPos.set(R * Math.cos(theta), 0, halfStraight - R * Math.sin(theta));
       tangent.set(-Math.sin(theta), 0, -Math.cos(theta)).normalize();
       inward.set(-Math.cos(theta), 0, Math.sin(theta)).normalize();
@@ -80,6 +84,7 @@ export class TrackModel {
       outwardNormal: outward,
       curvature,
       isCorner,
+      cornerProgress,
       s,
     };
   }

@@ -27,7 +27,12 @@ export class DemoInputProvider implements ISkaterInputProvider {
   private simRollDeg = 0;
   private simYawDeg = 0;
   private simPitchDeg = 0;
-  private phaseSec = 0;
+  private yawPhaseRad = 0;
+  private tempoScale = 1.0;
+  private targetTempoScale = 1.0;
+  private nextTempoSwitchSec = 2.0;
+  private laneTarget = 0.85;
+  private elapsedSec = 0;
   private crouchOverride = false;
   private lungePending = false;
 
@@ -71,27 +76,41 @@ export class DemoInputProvider implements ISkaterInputProvider {
     const cfg = this.getConfig();
     const ctx = this.getContext();
     const nowSec = performance.now() / 1000;
-    this.phaseSec += dt;
+    this.elapsedSec += dt;
 
-    // 1. Roll: corner sweet-spot vs straight line centering
+    // Periodically switch between fast sprint bursts and slower gliding phases
+    if (this.elapsedSec >= this.nextTempoSwitchSec) {
+      const isSlowGlide = Math.random() < 0.38;
+      this.targetTempoScale = isSlowGlide
+        ? 0.45 + Math.random() * 0.30
+        : 1.05 + Math.random() * 0.45;
+      this.laneTarget = 0.55 + Math.random() * 0.95;
+      this.nextTempoSwitchSec = this.elapsedSec + 1.8 + Math.random() * 2.4;
+    }
+    this.tempoScale = THREE.MathUtils.lerp(this.tempoScale, this.targetTempoScale, Math.min(1, dt * 2.2));
+
+    // 1. Roll: corner sweet-spot (with organic variation) vs straight line centering
     let targetRoll = 0;
     if (ctx.isCorner) {
       const sweetCenter = (cfg.cornerSweetSpotMinDeg + cfg.cornerSweetSpotMaxDeg) * 0.5;
-      targetRoll = -sweetCenter;
+      const leanMod = Math.sin(this.elapsedSec * 1.4) * 1.2;
+      targetRoll = -(sweetCenter + leanMod);
     } else {
-      const laneErr = 0.85 - ctx.lateralOffset;
+      const laneErr = this.laneTarget - ctx.lateralOffset;
       targetRoll = THREE.MathUtils.clamp(laneErr * 4.5, -cfg.rollMaxDeg * 0.45, cfg.rollMaxDeg * 0.45);
     }
-    this.simRollDeg = THREE.MathUtils.lerp(this.simRollDeg, targetRoll, Math.min(1, dt * 6));
+    this.simRollDeg = THREE.MathUtils.lerp(this.simRollDeg, targetRoll, Math.min(1, dt * 5.5));
 
-    // 2. Rhythmic Yaw cadence (~1.35 Hz -> ~0.37s per half-stroke)
+    // 2. Variable-tempo rhythmic Yaw cadence (fast sprints vs slow glides)
     const idealInterval = (cfg.minCadenceIntervalSec + cfg.maxCadenceIntervalSec) * 0.42;
-    const freqHz = 0.5 / Math.max(0.22, idealInterval);
-    const amp = cfg.yawCadenceThresholdDeg * 1.85 + cfg.yawDeadzoneDeg;
-    this.simYawDeg = Math.sin(this.phaseSec * Math.PI * 2 * freqHz) * amp;
+    const baseFreqHz = 0.5 / Math.max(0.22, idealInterval);
+    this.yawPhaseRad += dt * Math.PI * 2 * baseFreqHz * this.tempoScale;
+    const ampScale = this.tempoScale < 0.72 ? 0.72 : 1.05;
+    const amp = (cfg.yawCadenceThresholdDeg * 1.85 + cfg.yawDeadzoneDeg) * ampScale;
+    this.simYawDeg = Math.sin(this.yawPhaseRad) * amp;
 
     // Slight forward pitch when tucked
-    const autoCrouch = !ctx.isCorner && ctx.speedMps > 11.2;
+    const autoCrouch = !ctx.isCorner && ctx.speedMps > 10.6 && this.tempoScale < 0.85;
     this.simPitchDeg = THREE.MathUtils.lerp(this.simPitchDeg, autoCrouch ? 12 : 4, Math.min(1, dt * 5));
 
     const processed = this.math.processDirectAngles(

@@ -11,6 +11,7 @@ export interface HudCallbacks {
   onToggleVirtualPhone: () => void;
   onTogglePreset: () => void;
   onToggleInputSource: () => void;
+  onToggleSound: () => boolean;
   onResetRace: () => void;
   onCrouchChange: (held: boolean) => void;
   onLungeTap: () => void;
@@ -28,6 +29,7 @@ export class DebugHud {
   private readonly demoBtn: HTMLButtonElement;
   private readonly vphoneBtn: HTMLButtonElement;
   private readonly gyroBtn: HTMLButtonElement;
+  private readonly soundBtn: HTMLButtonElement;
   private readonly rollValEl: HTMLElement;
   private readonly yawValEl: HTMLElement;
   private readonly rollBarEl: HTMLElement;
@@ -52,6 +54,7 @@ export class DebugHud {
           <button id="btn-cal" class="btn">영점 보정</button>
           <button id="btn-preset" class="btn">휴대 5-15°</button>
           <button id="btn-mode" class="btn">KEY</button>
+          <button id="btn-sound" class="btn">소리: ON</button>
           <button id="btn-tune" class="btn">튜닝</button>
           <button id="btn-reset" class="btn">리셋</button>
         </div>
@@ -105,6 +108,7 @@ export class DebugHud {
     this.demoBtn = this.q('#btn-demo');
     this.vphoneBtn = this.q('#btn-vphone');
     this.gyroBtn = this.q('#btn-gyro');
+    this.soundBtn = this.q('#btn-sound');
     this.rollValEl = this.q('#hud-roll');
     this.yawValEl = this.q('#hud-yaw');
     this.rollBarEl = this.q('#bar-roll');
@@ -120,6 +124,11 @@ export class DebugHud {
     this.vphoneBtn.addEventListener('click', cb.onToggleVirtualPhone);
     this.presetBtn.addEventListener('click', cb.onTogglePreset);
     this.modeBtn.addEventListener('click', cb.onToggleInputSource);
+    this.soundBtn.addEventListener('click', () => {
+      const muted = cb.onToggleSound();
+      this.soundBtn.textContent = muted ? '소리: OFF' : '소리: ON';
+      this.soundBtn.classList.toggle('active', !muted);
+    });
     this.q('#btn-reset').addEventListener('click', cb.onResetRace);
     this.q('#btn-tune').addEventListener('click', () => {
       this.tuningPanel.classList.toggle('hidden');
@@ -187,6 +196,9 @@ export class DebugHud {
     if (state.racePhase === 'ready') {
       this.statusTagEl.textContent = 'START READY';
       this.statusTagEl.className = 'status-tag gold';
+    } else if (state.racePhase === 'finished') {
+      this.statusTagEl.textContent = '500m FINISH!';
+      this.statusTagEl.className = 'status-tag good';
     } else if (state.racePhase === 'startDash') {
       this.statusTagEl.textContent = 'START DASH!';
       this.statusTagEl.className = 'status-tag gold';

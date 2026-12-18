@@ -3,7 +3,7 @@ import type { TuningConfig } from '../config/tuningConfig';
 import type { SkaterControlInput } from '../input/ISkaterInputProvider';
 import { TrackModel, type TrackSample } from './TrackModel';
 
-export type RacePhase = 'ready' | 'startDash' | 'racing';
+export type RacePhase = 'ready' | 'startDash' | 'racing' | 'finished';
 
 export interface SkaterState {
   s: number;
@@ -115,6 +115,34 @@ export class SkaterPhysics {
     }
 
     this.lapTimeSec += safeDt;
+    if (this.racePhase === 'finished') {
+      this.speedMps = Math.max(0, this.speedMps - 2.6 * safeDt);
+      this.lateralVel *= Math.exp(-5.0 * safeDt);
+      this.lateralOffset = THREE.MathUtils.clamp(this.lateralOffset + this.lateralVel * safeDt, -0.35, 6.0);
+      const pathFactor = 1 / Math.max(0.4, 1 + currentSample.curvature * this.lateralOffset);
+      this.s = this.track.wrapS(this.s + (this.speedMps * pathFactor * safeDt));
+      this.bankAngleDeg = THREE.MathUtils.lerp(this.bankAngleDeg, currentSample.isCorner ? -8 : 0, Math.min(1, safeDt * 5));
+      return {
+        s: this.s,
+        lateralOffset: this.lateralOffset,
+        speedMps: this.speedMps,
+        bankAngleDeg: this.bankAngleDeg,
+        lap: this.lap,
+        totalDistanceM: this.totalDistanceM,
+        lapTimeSec: this.lapTimeSec,
+        bestLapSec: this.bestLapSec,
+        inSweetSpot: false,
+        slipWarning: 0,
+        isCrossover: false,
+        crouching: false,
+        lungeActive: false,
+        activePushFoot: this.activePushFoot,
+        pushImpulseAgeSec: this.pushImpulseAgeSec,
+        racePhase: 'finished',
+        sample: this.track.sampleAt(this.s, this.lateralOffset),
+      };
+    }
+
     if (this.racePhase === 'startDash') {
       this.startDashTimerSec -= safeDt;
       if (this.startDashTimerSec <= 0 || this.speedMps >= 10.8) {
@@ -208,6 +236,9 @@ export class SkaterPhysics {
     const prevS = this.s;
     this.s = this.track.wrapS(this.s + ds);
     this.totalDistanceM += this.speedMps * safeDt;
+    if (this.totalDistanceM >= 500 && this.racePhase === 'racing') {
+      this.racePhase = 'finished';
+    }
 
     if (this.s < prevS) {
       if (this.bestLapSec === null || this.lapTimeSec < this.bestLapSec) {

@@ -1,8 +1,15 @@
 import * as THREE from 'three';
+import {
+  buildPelvisMesh,
+  buildTorsoAndHead,
+  createSkaterMaterials,
+  type SkaterMaterials,
+} from './SkaterVisualParts';
 
 export interface LimbJoints {
   hip: THREE.Group;
   knee: THREE.Group;
+  ankle: THREE.Group;
   bladeMarker: THREE.Object3D;
 }
 
@@ -21,74 +28,35 @@ export interface SkaterRig {
   rightLeg: LimbJoints;
   leftArm: ArmJoints;
   rightArm: ArmJoints;
-  bladeGlowMat: THREE.MeshBasicMaterial;
-  statusRing: THREE.Mesh;
 }
 
 export function buildSkaterRig(): SkaterRig {
-  const suitBlue = new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.42 });
-  const suitRed = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.42 });
-  const suitWhite = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35 });
-  const helmetMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.2, metalness: 0.1 });
-  const visorMat = new THREE.MeshStandardMaterial({ color: '#020617', roughness: 0.08, metalness: 0.75 });
-  const gloveMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.7 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.15, metalness: 0.9 });
-  const bladeGlowMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+  const mats = createSkaterMaterials();
 
   const bodyTiltGroup = new THREE.Group();
   bodyTiltGroup.scale.setScalar(1.12); // ~1.74m authentic adult athlete height
+
   const pelvis = new THREE.Group();
+  pelvis.name = 'pelvis';
   pelvis.position.set(0, 0.74, 0);
   bodyTiltGroup.add(pelvis);
+  buildPelvisMesh(pelvis, mats);
 
-  // Pelvis hip block
-  const hipMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.22), suitBlue);
-  hipMesh.castShadow = true;
-  pelvis.add(hipMesh);
-
-  // Torso + Helmet
   const torsoPivot = new THREE.Group();
+  torsoPivot.name = 'torsoPivot';
   torsoPivot.position.set(0, 0.06, 0);
   pelvis.add(torsoPivot);
-
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.46, 0.24), suitRed);
-  chest.position.set(0, 0.25, 0);
-  chest.castShadow = true;
-  torsoPivot.add(chest);
-
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.10, 0.25), suitWhite);
-  stripe.position.set(0, 0.26, 0);
-  torsoPivot.add(stripe);
-
-  const backNumber = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.16), suitWhite);
-  backNumber.position.set(0, 0.26, -0.125);
-  backNumber.rotation.y = Math.PI;
-  torsoPivot.add(backNumber);
-
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.145, 16, 14), helmetMat);
-  helmet.position.set(0, 0.60, 0.06);
-  helmet.scale.set(0.95, 1.0, 1.15);
-  helmet.castShadow = true;
-  torsoPivot.add(helmet);
-
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.085, 0.12), visorMat);
-  visor.position.set(0, 0.59, 0.17);
-  torsoPivot.add(visor);
+  buildTorsoAndHead(torsoPivot, mats);
 
   // Articulated Arms (+X is skater's left in Three.js Object3D.lookAt +Z forward)
-  const leftArm = createArm(0.23, suitBlue, gloveMat);
-  const rightArm = createArm(-0.23, suitBlue, gloveMat);
+  const leftArm = createArm(0.22, mats, true, 'left');
+  const rightArm = createArm(-0.22, mats, false, 'right');
   torsoPivot.add(leftArm.shoulder, rightArm.shoulder);
 
-  // Articulated Legs (Thigh -> Knee -> Shin -> Boot -> Long Steel Blade)
-  const leftLeg = createLeg(0.11, suitBlue, suitWhite, gloveMat, steelMat);
-  const rightLeg = createLeg(-0.11, suitBlue, suitWhite, gloveMat, steelMat);
+  // Articulated Legs (Hip -> Knee -> Ankle -> Boot & Blade)
+  const leftLeg = createLeg(0.105, mats, 'left');
+  const rightLeg = createLeg(-0.105, mats, 'right');
   pelvis.add(leftLeg.hip, rightLeg.hip);
-
-  // Ice contact indicator ring
-  const statusRing = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.43, 28), bladeGlowMat);
-  statusRing.rotation.x = -Math.PI / 2;
-  statusRing.position.y = 0.015;
 
   return {
     bodyTiltGroup,
@@ -98,101 +66,143 @@ export function buildSkaterRig(): SkaterRig {
     rightLeg,
     leftArm,
     rightArm,
-    bladeGlowMat,
-    statusRing,
   };
 }
 
 function createArm(
   xOffset: number,
-  sleeveMat: THREE.Material,
-  gloveMat: THREE.Material,
+  mats: SkaterMaterials,
+  hasEpoxyTips: boolean,
+  side: 'left' | 'right',
 ): ArmJoints {
   const shoulder = new THREE.Group();
+  shoulder.name = `${side}Shoulder`;
   shoulder.position.set(xOffset, 0.42, 0);
 
-  const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.20, 6, 10), sleeveMat);
+  const shoulderSphere = new THREE.Mesh(new THREE.SphereGeometry(0.056, 12, 10), mats.suitNavy);
+  shoulder.add(shoulderSphere);
+
+  const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.042, 0.28, 12), mats.suitNavy);
   upper.position.set(0, -0.14, 0);
   upper.castShadow = true;
   shoulder.add(upper);
 
   const elbow = new THREE.Group();
+  elbow.name = `${side}Elbow`;
   elbow.position.set(0, -0.28, 0);
   shoulder.add(elbow);
 
-  const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.18, 6, 10), sleeveMat);
-  forearm.position.set(0, -0.12, 0);
+  const elbowSphere = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), mats.suitNavy);
+  elbow.add(elbowSphere);
+
+  const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.031, 0.26, 12), mats.suitNavy);
+  forearm.position.set(0, -0.13, 0.008);
   forearm.castShadow = true;
   elbow.add(forearm);
-
-  const glove = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.09), gloveMat);
-  glove.position.set(0, -0.24, 0.02);
-  elbow.add(glove);
 
   const wrist = new THREE.Group();
   wrist.position.set(0, -0.28, 0.02);
   elbow.add(wrist);
 
-  // Epoxy-coated short-track finger tips (3 primary ice-touching fingers)
-  const epoxyMat = new THREE.MeshStandardMaterial({
-    color: '#e0f2fe',
-    roughness: 0.15,
-    metalness: 0.2,
-  });
-  const fingerOffsets = [-0.024, 0, 0.024];
-  for (let i = 0; i < fingerOffsets.length; i++) {
-    const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.042, 4, 6), epoxyMat);
-    f.position.set(fingerOffsets[i], -0.032, 0.015);
-    f.rotation.x = 0.22;
-    wrist.add(f);
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), mats.glove);
+  palm.scale.set(hasEpoxyTips ? 1.15 : 0.92, 0.95, hasEpoxyTips ? 0.68 : 0.95);
+  palm.position.set(0, -0.012, 0.006);
+  wrist.add(palm);
+
+  if (hasEpoxyTips) {
+    // Splayed 4 fingers + thumb ONLY on left ice-touching hand, tips aligned at y = -0.065
+    const fingerSpecs = [
+      { x: -0.036, y: -0.038, zRot: -0.26, len: 0.044 },
+      { x: -0.012, y: -0.036, zRot: -0.09, len: 0.046 },
+      { x: 0.012, y: -0.036, zRot: 0.09, len: 0.046 },
+      { x: 0.036, y: -0.038, zRot: 0.26, len: 0.044 },
+    ];
+    for (const spec of fingerSpecs) {
+      const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, spec.len, 4, 6), mats.epoxy);
+      f.position.set(spec.x, spec.y, 0.014);
+      f.rotation.set(0.22, 0, spec.zRot);
+      wrist.add(f);
+    }
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.010, 0.036, 4, 6), mats.epoxy);
+    thumb.position.set(-0.046, -0.034, 0.022);
+    thumb.rotation.set(0.24, 0, -0.45);
+    wrist.add(thumb);
+  } else {
+    // Right hand: compact closed/cupped racing glove (no splayed fingers)
+    const closedFingers = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 10), mats.glove);
+    closedFingers.position.set(0, -0.034, 0.014);
+    closedFingers.scale.set(0.92, 1.05, 0.85);
+    wrist.add(closedFingers);
   }
 
   const fingerTipMarker = new THREE.Object3D();
-  fingerTipMarker.position.set(0, -0.065, 0.025);
+  fingerTipMarker.position.set(0, -0.068, 0.024);
   wrist.add(fingerTipMarker);
 
   return { shoulder, elbow, wrist, fingerTipMarker };
 }
 
-function createLeg(
-  xOffset: number,
-  suitMat: THREE.Material,
-  accentMat: THREE.Material,
-  bootMat: THREE.Material,
-  steelMat: THREE.Material,
-): LimbJoints {
+function createLeg(xOffset: number, mats: SkaterMaterials, side: 'left' | 'right'): LimbJoints {
   const hip = new THREE.Group();
+  hip.name = `${side}Hip`;
   hip.position.set(xOffset, -0.02, 0);
 
-  const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.24, 6, 10), suitMat);
+  const hipSphere = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), mats.suitNavy);
+  hip.add(hipSphere);
+
+  // Muscular tapered thigh
+  const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.056, 0.36, 14), mats.suitNavy);
   thigh.position.set(0, -0.18, 0);
   thigh.castShadow = true;
   hip.add(thigh);
 
   const knee = new THREE.Group();
+  knee.name = `${side}Knee`;
   knee.position.set(0, -0.36, 0);
   hip.add(knee);
 
-  const kneePad = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 10), accentMat);
-  knee.add(kneePad);
+  const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 10), mats.suitWhite);
+  kneeJoint.scale.set(0.95, 1.0, 1.05);
+  knee.add(kneeJoint);
 
-  const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.24, 6, 10), suitMat);
+  // Tapered athletic calf
+  const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.038, 0.36, 14), mats.suitNavy);
   shin.position.set(0, -0.18, 0);
   shin.castShadow = true;
   knee.add(shin);
 
-  const boot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.10, 0.24), bootMat);
-  boot.position.set(0, -0.36, 0.05);
-  boot.castShadow = true;
-  knee.add(boot);
+  // Ankle joint for realistic skate lift & toe-off pitch
+  const ankle = new THREE.Group();
+  ankle.name = `${side}Ankle`;
+  ankle.position.set(0, -0.36, 0);
+  knee.add(ankle);
 
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.045, 0.44), steelMat);
-  blade.position.set(0, -0.43, 0.07);
-  knee.add(blade);
+  const bootHeel = new THREE.Mesh(new THREE.SphereGeometry(0.044, 10, 10), mats.boot);
+  bootHeel.position.set(0, -0.01, -0.02);
+  bootHeel.scale.set(0.92, 1.0, 1.25);
+  ankle.add(bootHeel);
+
+  const bootFore = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.13, 6, 10), mats.boot);
+  bootFore.rotation.x = Math.PI * 0.5;
+  bootFore.position.set(0, -0.025, 0.065);
+  bootFore.scale.set(1.0, 1.0, 0.85);
+  bootFore.castShadow = true;
+  ankle.add(bootFore);
+
+  // Blade mounting posts + long short-track steel blade
+  for (const zPost of [-0.04, 0.11]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.04, 6), mats.suitWhite);
+    post.position.set(0, -0.055, zPost);
+    ankle.add(post);
+  }
+
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.032, 0.44), mats.steel);
+  blade.position.set(0, -0.078, 0.055);
+  ankle.add(blade);
 
   const bladeMarker = new THREE.Object3D();
-  bladeMarker.position.set(0, -0.45, 0.04);
-  knee.add(bladeMarker);
+  bladeMarker.position.set(0, -0.09, 0.04);
+  ankle.add(bladeMarker);
 
-  return { hip, knee, bladeMarker };
+  return { hip, knee, ankle, bladeMarker };
 }

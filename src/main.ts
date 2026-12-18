@@ -14,6 +14,7 @@ import { VirtualPhonePanel } from './ui/VirtualPhonePanel';
 import { IceEffectsController } from './visual/IceEffectsController';
 import { SkaterVisualController } from './visual/SkaterVisualController';
 import { buildTrackScene } from './visual/TrackSceneBuilder';
+import { SoundManager } from './audio/SoundManager';
 
 const rawAppEl = document.getElementById('app');
 if (!rawAppEl) throw new Error('Missing #app container');
@@ -77,6 +78,11 @@ const skaterVisual = new SkaterVisualController();
 scene.add(skaterVisual.root);
 const iceEffects = new IceEffectsController(scene);
 const cameraRig = new CameraRigController(camera);
+const sound = new SoundManager();
+
+const unlockAudio = (): void => sound.unlock();
+window.addEventListener('pointerdown', unlockAudio, { once: true });
+window.addEventListener('keydown', unlockAudio, { once: true });
 
 let latestState: SkaterState | null = null;
 const keyboardInput = new KeyboardInputProvider(() => config);
@@ -149,6 +155,10 @@ const hud = new DebugHud(appEl, config, {
     }
     hud.syncPresetLabel(presetId, activeInput.name);
   },
+  onToggleSound: () => {
+    sound.unlock();
+    return sound.toggleMute();
+  },
   onResetRace: () => {
     physics.reset();
     iceEffects.reset();
@@ -183,7 +193,9 @@ function animate(now: number): void {
   const state = physics.update(dt, input, config);
   latestState = state;
   skaterVisual.update(dt, state);
-  iceEffects.update(dt, state, skaterVisual.getBladeWorldPositions());
+  const bladePositions = skaterVisual.getBladeWorldPositions();
+  iceEffects.update(dt, state, bladePositions);
+  sound.update(state, bladePositions);
   cameraRig.update(dt, state);
   hud.update(state, input);
   if (activeInput === demoInput) {

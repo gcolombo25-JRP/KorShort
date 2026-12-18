@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { SkaterState } from '../physics/SkaterPhysics';
-import { buildSkaterRig, type LimbJoints, type SkaterRig } from './SkaterRigBuilder';
+import { solveLeftArmIceTouchIK } from './ArmIKSolver';
+import { tryLoadGlbSkater, type LoadedGlbSkater, type SkaterClipName } from './GlbSkaterLoader';
+import { buildProceduralSkaterClips } from './SkaterAnimationClips';
+import { buildSkaterRig, type ArmJoints, type SkaterRig } from './SkaterRigBuilder';
 
 export interface BladeWorldPositions {
   left: THREE.Vector3;
@@ -14,14 +17,27 @@ export interface BladeWorldPositions {
 export class SkaterVisualController {
   public readonly root = new THREE.Group();
   private readonly rig: SkaterRig;
-  private stridePhase = 0;
-  private leftPushAmount = 0;
-  private rightPushAmount = 0;
+  private mixer: THREE.AnimationMixer;
+  private actions: Record<SkaterClipName, THREE.AnimationAction>;
+  private glbSkater: LoadedGlbSkater | null = null;
+  private activeGroup: THREE.Group;
+
   private fingerTouchBlend = 0;
+  private cornerBlend = 0;
+  private aeroGlideBlend = 0;
+  private readonly tmpLeftBlade = new THREE.Vector3();
+  private readonly tmpRightBlade = new THREE.Vector3();
 
   constructor() {
     this.rig = buildSkaterRig();
-    this.root.add(this.rig.bodyTiltGroup, this.rig.statusRing);
+    this.activeGroup = this.rig.bodyTiltGroup;
+    this.root.add(this.activeGroup);
+
+    this.mixer = new THREE.AnimationMixer(this.activeGroup);
+    const clips = buildProceduralSkaterClips();
+    this.actions = this.createActions(this.mixer, clips);
+
+    void this.attachExternalGlbIfPresent();
   }
 
   public update(dt: number, state: SkaterState): void {
@@ -29,88 +45,83 @@ export class SkaterVisualController {
     this.root.position.copy(position);
     this.root.lookAt(position.clone().add(tangent));
 
-    // Bank tilt ONLY on skater model (Horizon Lock keeps camera level)
-    // In Object3D.lookAt (+Z forward, +Y up), +X is LEFT, so negative rotation.z leans LEFT (inside).
-    this.rig.bodyTiltGroup.rotation.z = THREE.MathUtils.degToRad(state.bankAngleDeg);
+    this.activeGroup.rotation.z = THREE.MathUtils.degToRad(state.bankAngleDeg);
 
-    // 0. Start Ready Stance (stationary at start line)
-    if (state.racePhase === 'ready') {
-      this.applyReadyPose();
-      this.rig.bladeGlowMat.color.set('#facc15');
-      return;
-    }
-
-    // Sync stride cycle: rapid short-pitch running in startDash, long glide in racing
+    const isReady = state.racePhase === 'ready';
     const isDash = state.racePhase === 'startDash';
-    const speedNorm = THREE.MathUtils.clamp((state.speedMps - 2) / 12, 0.15, 1.2);
-    const activePulse = state.pushImpulseAgeSec < 0.38;
-    if (activePulse && !isDash) {
-      const targetPhase = state.activePushFoot === 'left' ? Math.PI * 0.5 : Math.PI * 1.5;
-      const diff = Math.atan2(Math.sin(targetPhase - this.stridePhase), Math.cos(targetPhase - this.stridePhase));
-      this.stridePhase += diff * Math.min(1, dt * 11);
-    } else {
-      const freq = isDash ? 9.0 + state.speedMps * 0.5 : 2.3 + state.speedMps * 0.32;
-      this.stridePhase += dt * freq;
+    const isFinished = state.racePhase === 'finished';
+
+    this.cornerBlend = THREE.MathUtils.lerp(
+      this.cornerBlend,
+      !isDash && !isReady && !isFinished && state.sample.isCorner ? 1 : 0,
+      Math.min(1, dt * 4.5),
+    );
+    const wantsAero =
+      !isDash && !isReady && !isFinished && !state.sample.isCorner && (state.pushImpulseAgeSec > 0.42 || state.speedMps < 10.2);
+    this.aeroGlideBlend = THREE.MathUtils.lerp(this.aeroGlideBlend, wantsAero ? 1 : 0, Math.min(1, dt * 3.2));
+
+    // Blend weights across the 6 AnimationActions
+    const raceWeight = isReady || isDash || isFinished ? 0 : 1;
+    const straightWeight = raceWeight * (1 - this.cornerBlend);
+    const weights: Record<SkaterClipName, number> = {
+      ready: isReady ? 1 : 0,
+      dash: isDash ? 1 : 0,
+      stride: straightWeight * (1 - this.aeroGlideBlend),
+      glide: straightWeight * this.aeroGlideBlend,
+      crossover: raceWeight * this.cornerBlend,
+      cheer: isFinished ? 1 : 0,
+    };
+
+    const blendRate = Math.min(1, dt * 8);
+    for (const key of Object.keys(this.actions) as SkaterClipName[]) {
+      const action = this.actions[key];
+      action.setEffectiveWeight(THREE.MathUtils.lerp(action.getEffectiveWeight(), weights[key], blendRate));
     }
 
-    const cycle = Math.sin(this.stridePhase); // +1 = left pushing, -1 = right pushing
-    this.leftPushAmount = THREE.MathUtils.clamp(cycle, 0, 1);
-    this.rightPushAmount = THREE.MathUtils.clamp(-cycle, 0, 1);
+    const speedRatio = THREE.MathUtils.clamp(state.speedMps / 11.5, 0.55, 1.45);
+    this.actions.dash.setEffectiveTimeScale(0.95 + speedRatio * 0.35);
+    this.actions.stride.setEffectiveTimeScale(0.85 + speedRatio * 0.45);
+    this.actions.glide.setEffectiveTimeScale(0.75 + speedRatio * 0.25);
+    this.actions.crossover.setEffectiveTimeScale(0.90 + speedRatio * 0.35);
 
-    // 1. Torso crouch, twist & lunge
-    const crouchDrop = state.crouching ? 0.10 : 0;
-    this.rig.pelvis.position.y = (isDash ? 0.64 : 0.72) - crouchDrop - Math.abs(cycle) * 0.03;
-    this.rig.torsoPivot.rotation.x = isDash ? 0.74 : state.crouching ? 0.78 : 0.54;
-    this.rig.torsoPivot.rotation.z = cycle * (isDash ? 0.05 : 0.09) * speedNorm;
-    this.rig.torsoPivot.position.z = state.lungeActive ? 0.22 : 0;
+    this.mixer.update(dt);
 
-    // 2. Left / Right leg push-off, start-dash sprint, & corner-always crossover kinematics
-    if (isDash) {
-      this.applyStartDashLeg(this.rig.leftLeg, 1, this.leftPushAmount);
-      this.applyStartDashLeg(this.rig.rightLeg, -1, this.rightPushAmount);
-    } else if (state.sample.isCorner) {
-      this.applyCrossoverPose(cycle, state.isCrossover ? 1.0 : 0.72);
-    } else {
-      this.applyLegPushPose(this.rig.leftLeg, 1, this.leftPushAmount, state.crouching);
-      this.applyLegPushPose(this.rig.rightLeg, -1, this.rightPushAmount, state.crouching);
+    // Post-mixer adjustments (bank compensation, lunge, crouch, & floor clamp)
+    const bankRad = THREE.MathUtils.degToRad(Math.abs(state.bankAngleDeg));
+    const activeHips = this.glbSkater ? this.glbSkater.hips : this.rig.pelvis;
+    const activeTorso = this.glbSkater ? this.glbSkater.torsoPivot : this.rig.torsoPivot;
+    activeHips.position.y += 0.08 * Math.sin(bankRad) * this.cornerBlend;
+    if (state.crouching) activeHips.position.y -= 0.04;
+    if (!this.glbSkater) {
+      activeTorso.position.z = THREE.MathUtils.lerp(
+        activeTorso.position.z,
+        state.lungeActive ? 0.22 : 0,
+        Math.min(1, dt * 12),
+      );
     }
 
-    // 3. Arms: pumping in startDash, speed+angle finger-touch IK on corners
-    if (isDash) {
-      this.fingerTouchBlend = 0;
-      this.rig.leftArm.shoulder.rotation.z = 0.22;
-      this.rig.leftArm.shoulder.rotation.x = -0.35 - cycle * 0.65;
-      this.rig.leftArm.elbow.rotation.x = -1.1;
-      this.rig.leftArm.wrist.rotation.set(0, 0, 0);
-      this.rig.rightArm.shoulder.rotation.z = -0.22;
-      this.rig.rightArm.shoulder.rotation.x = -0.35 + cycle * 0.65;
-      this.rig.rightArm.elbow.rotation.x = -1.1;
+    this.clampSkatesAboveIce();
+
+    // Post-mixer left-arm analytic IK for corner ice touch
+    if (isReady || isDash || isFinished) {
+      this.fingerTouchBlend = THREE.MathUtils.lerp(this.fingerTouchBlend, 0, Math.min(1, dt * 10));
     } else {
-      const leanTouch = THREE.MathUtils.clamp((-state.bankAngleDeg - 13) / 22, 0, 1);
-      const speedTouch = THREE.MathUtils.clamp((state.speedMps - 7.5) / 5.5, 0, 1);
-      const targetTouch = state.bankAngleDeg < -10 ? THREE.MathUtils.clamp(leanTouch * 0.68 + speedTouch * 0.42, 0, 1) : 0;
-      this.fingerTouchBlend = THREE.MathUtils.lerp(this.fingerTouchBlend, targetTouch, Math.min(1, dt * 10));
-
-      this.rig.leftArm.shoulder.rotation.z = -THREE.MathUtils.lerp(0.20, 1.08, this.fingerTouchBlend);
-      this.rig.leftArm.shoulder.rotation.x = THREE.MathUtils.lerp(-0.35, -0.78, this.fingerTouchBlend);
-      this.rig.leftArm.elbow.rotation.x = THREE.MathUtils.lerp(-0.75, -0.10, this.fingerTouchBlend);
-      this.rig.leftArm.wrist.rotation.z = THREE.MathUtils.lerp(0, 0.48, this.fingerTouchBlend);
-      this.rig.leftArm.wrist.rotation.x = THREE.MathUtils.lerp(0, -0.24, this.fingerTouchBlend);
-
-      this.rig.rightArm.shoulder.rotation.x = 0.85 + cycle * 0.28;
-      this.rig.rightArm.shoulder.rotation.z = 0.25;
-      this.rig.rightArm.elbow.rotation.x = -0.55;
+      const autoCornerTouch =
+        state.sample.isCorner && state.sample.cornerProgress >= 0.35 && state.bankAngleDeg < -6;
+      const leanTouch = THREE.MathUtils.clamp((-state.bankAngleDeg - 12) / 14, 0, 1);
+      const speedTouch = THREE.MathUtils.clamp((state.speedMps - 6.5) / 5.0, 0, 1);
+      const targetTouch = autoCornerTouch
+        ? 1.0
+        : state.bankAngleDeg < -10
+          ? THREE.MathUtils.clamp(leanTouch * 0.75 + speedTouch * 0.35, 0, 1)
+          : 0;
+      this.fingerTouchBlend = THREE.MathUtils.lerp(this.fingerTouchBlend, targetTouch, Math.min(1, dt * 7));
     }
 
-    // 4. Status ring feedback
-    if (state.slipWarning > 0.1) {
-      this.rig.bladeGlowMat.color.set('#ef4444');
-    } else if (state.isCrossover) {
-      this.rig.bladeGlowMat.color.set('#facc15');
-    } else if (state.inSweetSpot) {
-      this.rig.bladeGlowMat.color.set('#22c55e');
-    } else {
-      this.rig.bladeGlowMat.color.set('#38bdf8');
+    const ikTorso = this.glbSkater ? this.glbSkater.torsoPivot : this.rig.torsoPivot;
+    const ikArm: ArmJoints | null = this.glbSkater ? this.glbSkater.leftArm : this.rig.leftArm;
+    if (ikArm && this.fingerTouchBlend > 0.005) {
+      solveLeftArmIceTouchIK(this.root, ikTorso, ikArm, this.fingerTouchBlend, -0.35, 0.20, -0.75);
     }
   }
 
@@ -119,72 +130,75 @@ export class SkaterVisualController {
     const left = new THREE.Vector3();
     const right = new THREE.Vector3();
     const leftFinger = new THREE.Vector3();
-    this.rig.leftLeg.bladeMarker.getWorldPosition(left);
-    this.rig.rightLeg.bladeMarker.getWorldPosition(right);
-    this.rig.leftArm.fingerTipMarker.getWorldPosition(leftFinger);
+    if (this.glbSkater) {
+      this.glbSkater.leftBladeMarker.getWorldPosition(left);
+      this.glbSkater.rightBladeMarker.getWorldPosition(right);
+      this.glbSkater.fingerTipMarker.getWorldPosition(leftFinger);
+    } else {
+      this.rig.leftLeg.bladeMarker.getWorldPosition(left);
+      this.rig.rightLeg.bladeMarker.getWorldPosition(right);
+      this.rig.leftArm.fingerTipMarker.getWorldPosition(leftFinger);
+    }
     const fingerTouching = this.fingerTouchBlend > 0.42 || leftFinger.y < 0.14;
     return {
       left,
       right,
       leftFinger,
-      leftPushing: this.leftPushAmount > 0.35,
-      rightPushing: this.rightPushAmount > 0.35,
+      leftPushing: left.y < 0.09,
+      rightPushing: right.y < 0.09,
       fingerTouching,
     };
   }
 
-  private applyReadyPose(): void {
-    this.rig.pelvis.position.y = 0.58;
-    this.rig.torsoPivot.rotation.x = 0.82;
-    this.rig.torsoPivot.rotation.z = 0;
-    this.rig.torsoPivot.position.z = 0;
-
-    // Left leg planted forward, right leg braced behind at diagonal push angle
-    this.rig.leftLeg.hip.rotation.set(-0.98, 0, 0.10);
-    this.rig.leftLeg.knee.rotation.set(1.32, 0, 0);
-    this.rig.rightLeg.hip.rotation.set(0.32, 0, -0.26);
-    this.rig.rightLeg.knee.rotation.set(0.68, 0, 0);
-
-    this.rig.leftArm.shoulder.rotation.set(-0.65, 0, 0.22);
-    this.rig.leftArm.elbow.rotation.set(-0.95, 0, 0);
-    this.rig.rightArm.shoulder.rotation.set(0.45, 0, -0.22);
-    this.rig.rightArm.elbow.rotation.set(-0.85, 0, 0);
+  private createActions(
+    mixer: THREE.AnimationMixer,
+    clips: Record<SkaterClipName, THREE.AnimationClip>,
+  ): Record<SkaterClipName, THREE.AnimationAction> {
+    const out = {} as Record<SkaterClipName, THREE.AnimationAction>;
+    for (const key of Object.keys(clips) as SkaterClipName[]) {
+      const action = mixer.clipAction(clips[key]);
+      action.enabled = true;
+      action.setEffectiveWeight(key === 'ready' ? 1 : 0);
+      action.play();
+      out[key] = action;
+    }
+    return out;
   }
 
-  private applyStartDashLeg(leg: LimbJoints, sideSign: -1 | 1, push: number): void {
-    // Rapid short-pitch running push: backward (-Z) + slight outward (+sideSign around +Z)
-    leg.hip.rotation.x = THREE.MathUtils.lerp(-0.95, 0.42, push);
-    leg.hip.rotation.z = sideSign * THREE.MathUtils.lerp(0.08, 0.28, push);
-    leg.hip.rotation.y = 0;
-    leg.knee.rotation.x = THREE.MathUtils.lerp(1.25, 0.28, push);
+  private async attachExternalGlbIfPresent(): Promise<void> {
+    const loaded = await tryLoadGlbSkater('/models/skater.glb');
+    if (!loaded) return;
+    const fallbackClips = buildProceduralSkaterClips();
+    const merged: Record<SkaterClipName, THREE.AnimationClip> = {
+      ready: loaded.clips.ready ?? fallbackClips.ready,
+      dash: loaded.clips.dash ?? fallbackClips.dash,
+      stride: loaded.clips.stride ?? fallbackClips.stride,
+      glide: loaded.clips.glide ?? fallbackClips.glide,
+      crossover: loaded.clips.crossover ?? fallbackClips.crossover,
+      cheer: loaded.clips.cheer ?? fallbackClips.cheer,
+    };
+    this.root.remove(this.activeGroup);
+    this.glbSkater = loaded;
+    this.activeGroup = loaded.root;
+    this.root.add(this.activeGroup);
+    this.mixer = new THREE.AnimationMixer(this.activeGroup);
+    this.actions = this.createActions(this.mixer, merged);
   }
 
-  private applyLegPushPose(
-    leg: LimbJoints,
-    sideSign: -1 | 1,
-    push: number,
-    crouching: boolean,
-  ): void {
-    const glideFlex = crouching ? -0.92 : -0.76;
-    const glideKnee = crouching ? 1.25 : 1.02;
-
-    // Push-off: kick backward (+X rot -> -Z) and slightly outward (+sideSign around +Z)
-    leg.hip.rotation.x = THREE.MathUtils.lerp(glideFlex, 0.52, push);
-    leg.hip.rotation.z = sideSign * THREE.MathUtils.lerp(0.05, 0.46, push);
-    leg.hip.rotation.y = -sideSign * THREE.MathUtils.lerp(0, 0.22, push);
-    leg.knee.rotation.x = THREE.MathUtils.lerp(glideKnee, 0.22, push);
-  }
-
-  private applyCrossoverPose(cycle: number, intensity: number): void {
-    const cross = (cycle + 1) * 0.5; // 0..1
-    // Right leg (-X) steps across in front toward left (+X -> positive Z rotation)
-    this.rig.rightLeg.hip.rotation.x = THREE.MathUtils.lerp(-0.55, -0.98 * intensity, cross);
-    this.rig.rightLeg.hip.rotation.z = THREE.MathUtils.lerp(-0.18, 0.36 * intensity, cross);
-    this.rig.rightLeg.knee.rotation.x = THREE.MathUtils.lerp(0.85, 1.18, cross);
-
-    // Left leg (+X) pushes underneath toward left/outward (+X -> positive Z rotation)
-    this.rig.leftLeg.hip.rotation.x = THREE.MathUtils.lerp(-0.72, 0.38 * intensity, cross);
-    this.rig.leftLeg.hip.rotation.z = THREE.MathUtils.lerp(0.08, 0.44 * intensity, cross);
-    this.rig.leftLeg.knee.rotation.x = THREE.MathUtils.lerp(1.05, 0.32, cross);
+  private clampSkatesAboveIce(): void {
+    this.root.updateMatrixWorld(true);
+    if (this.glbSkater) {
+      this.glbSkater.leftBladeMarker.getWorldPosition(this.tmpLeftBlade);
+      this.glbSkater.rightBladeMarker.getWorldPosition(this.tmpRightBlade);
+      const minY = Math.min(this.tmpLeftBlade.y, this.tmpRightBlade.y);
+      if (minY < 0.014) this.glbSkater.hips.position.y += (0.014 - minY) / 1.12;
+      return;
+    }
+    this.rig.leftLeg.bladeMarker.getWorldPosition(this.tmpLeftBlade);
+    this.rig.rightLeg.bladeMarker.getWorldPosition(this.tmpRightBlade);
+    const minBladeY = Math.min(this.tmpLeftBlade.y, this.tmpRightBlade.y);
+    if (minBladeY < 0.014) {
+      this.rig.pelvis.position.y += (0.014 - minBladeY) / 1.12;
+    }
   }
 }

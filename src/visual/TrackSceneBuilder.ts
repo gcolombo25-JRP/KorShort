@@ -20,8 +20,17 @@ export function buildTrackScene(scene: THREE.Scene, track: TrackModel): void {
   dir.shadow.camera.bottom = -36;
   scene.add(dir);
 
-  // Ice sheet
-  const iceGeo = new THREE.PlaneGeometry(42, 68);
+  // Stadium floor outside 30m x 60m rink
+  const arenaFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(90, 120),
+    new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 }),
+  );
+  arenaFloor.rotation.x = -Math.PI / 2;
+  arenaFloor.position.y = -0.02;
+  scene.add(arenaFloor);
+
+  // ISU standard 30m x 60m ice sheet
+  const iceGeo = new THREE.PlaneGeometry(30, 60);
   const iceMat = new THREE.MeshStandardMaterial({
     color: '#d8eef9',
     roughness: 0.18,
@@ -32,8 +41,8 @@ export function buildTrackScene(scene: THREE.Scene, track: TrackModel): void {
   ice.receiveShadow = true;
   scene.add(ice);
 
-  // Subtle ice grid for speed sensation
-  const grid = new THREE.GridHelper(64, 32, '#8fb8d6', '#b8d7eb');
+  // Subtle ice grid inside 30m x 60m rink for speed sensation
+  const grid = new THREE.GridHelper(28, 14, '#8fb8d6', '#b8d7eb');
   grid.position.y = 0.005;
   scene.add(grid);
 
@@ -58,14 +67,33 @@ export function buildTrackScene(scene: THREE.Scene, track: TrackModel): void {
     }
   }
 
-  // Finish line at s = 0
-  const finishSample = track.sampleAt(0, 2.8);
-  const finishGeo = new THREE.PlaneGeometry(6.2, 0.45);
-  const finishMat = new THREE.MeshBasicMaterial({ color: '#e11d48' });
-  const finishMesh = new THREE.Mesh(finishGeo, finishMat);
+  // Start line at s = 0.2 (blue 5-lane start marks)
+  const startSample = track.sampleAt(0.2, 2.5);
+  const startLine = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 0.22),
+    new THREE.MeshBasicMaterial({ color: '#1d4ed8' }),
+  );
+  startLine.position.copy(startSample.position).setY(0.018);
+  startLine.rotation.x = -Math.PI / 2;
+  scene.add(startLine);
+
+  // Finish line on home straight at s = 20m (red line + photo-finish pylon)
+  const finishSample = track.sampleAt(20.0, 2.8);
+  const finishMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.0, 0.35),
+    new THREE.MeshBasicMaterial({ color: '#e11d48' }),
+  );
   finishMesh.position.copy(finishSample.position).setY(0.02);
   finishMesh.rotation.x = -Math.PI / 2;
   scene.add(finishMesh);
+
+  const pylon = new THREE.Mesh(
+    new THREE.BoxGeometry(0.18, 1.3, 0.18),
+    new THREE.MeshStandardMaterial({ color: '#e11d48', roughness: 0.4 }),
+  );
+  const pylonPos = track.sampleAt(20.0, -0.45).position;
+  pylon.position.copy(pylonPos).setY(0.65);
+  scene.add(pylon);
 
   // Outer safety pads (stylized rink walls)
   const padMat = new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.5 });

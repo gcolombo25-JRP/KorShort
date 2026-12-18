@@ -9,6 +9,8 @@ export interface LimbJoints {
 export interface ArmJoints {
   shoulder: THREE.Group;
   elbow: THREE.Group;
+  wrist: THREE.Group;
+  fingerTipMarker: THREE.Object3D;
 }
 
 export interface SkaterRig {
@@ -34,6 +36,7 @@ export function buildSkaterRig(): SkaterRig {
   const bladeGlowMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
 
   const bodyTiltGroup = new THREE.Group();
+  bodyTiltGroup.scale.setScalar(1.12); // ~1.74m authentic adult athlete height
   const pelvis = new THREE.Group();
   pelvis.position.set(0, 0.74, 0);
   bodyTiltGroup.add(pelvis);
@@ -122,11 +125,33 @@ function createArm(
   forearm.castShadow = true;
   elbow.add(forearm);
 
-  const glove = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.10, 0.09), gloveMat);
-  glove.position.set(0, -0.25, 0.02);
+  const glove = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.09), gloveMat);
+  glove.position.set(0, -0.24, 0.02);
   elbow.add(glove);
 
-  return { shoulder, elbow };
+  const wrist = new THREE.Group();
+  wrist.position.set(0, -0.28, 0.02);
+  elbow.add(wrist);
+
+  // Epoxy-coated short-track finger tips (3 primary ice-touching fingers)
+  const epoxyMat = new THREE.MeshStandardMaterial({
+    color: '#e0f2fe',
+    roughness: 0.15,
+    metalness: 0.2,
+  });
+  const fingerOffsets = [-0.024, 0, 0.024];
+  for (let i = 0; i < fingerOffsets.length; i++) {
+    const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.042, 4, 6), epoxyMat);
+    f.position.set(fingerOffsets[i], -0.032, 0.015);
+    f.rotation.x = 0.22;
+    wrist.add(f);
+  }
+
+  const fingerTipMarker = new THREE.Object3D();
+  fingerTipMarker.position.set(0, -0.065, 0.025);
+  wrist.add(fingerTipMarker);
+
+  return { shoulder, elbow, wrist, fingerTipMarker };
 }
 
 function createLeg(

@@ -5,8 +5,10 @@ import { buildSkaterRig, type LimbJoints, type SkaterRig } from './SkaterRigBuil
 export interface BladeWorldPositions {
   left: THREE.Vector3;
   right: THREE.Vector3;
+  leftFinger: THREE.Vector3;
   leftPushing: boolean;
   rightPushing: boolean;
+  fingerTouching: boolean;
 }
 
 export class SkaterVisualController {
@@ -15,6 +17,7 @@ export class SkaterVisualController {
   private stridePhase = 0;
   private leftPushAmount = 0;
   private rightPushAmount = 0;
+  private fingerTouchBlend = 0;
 
   constructor() {
     this.rig = buildSkaterRig();
@@ -61,30 +64,38 @@ export class SkaterVisualController {
     this.rig.torsoPivot.rotation.z = cycle * (isDash ? 0.05 : 0.09) * speedNorm;
     this.rig.torsoPivot.position.z = state.lungeActive ? 0.22 : 0;
 
-    // 2. Left / Right leg push-off, start-dash sprint, & corner crossover kinematics
+    // 2. Left / Right leg push-off, start-dash sprint, & corner-always crossover kinematics
     if (isDash) {
       this.applyStartDashLeg(this.rig.leftLeg, 1, this.leftPushAmount);
       this.applyStartDashLeg(this.rig.rightLeg, -1, this.rightPushAmount);
-    } else if (state.isCrossover && state.sample.isCorner) {
-      this.applyCrossoverPose(cycle);
+    } else if (state.sample.isCorner) {
+      this.applyCrossoverPose(cycle, state.isCrossover ? 1.0 : 0.72);
     } else {
       this.applyLegPushPose(this.rig.leftLeg, 1, this.leftPushAmount, state.crouching);
       this.applyLegPushPose(this.rig.rightLeg, -1, this.rightPushAmount, state.crouching);
     }
 
-    // 3. Arms: pumping in startDash, left-hand ice-touch in corners
+    // 3. Arms: pumping in startDash, speed+angle finger-touch IK on corners
     if (isDash) {
+      this.fingerTouchBlend = 0;
       this.rig.leftArm.shoulder.rotation.z = 0.22;
       this.rig.leftArm.shoulder.rotation.x = -0.35 - cycle * 0.65;
       this.rig.leftArm.elbow.rotation.x = -1.1;
+      this.rig.leftArm.wrist.rotation.set(0, 0, 0);
       this.rig.rightArm.shoulder.rotation.z = -0.22;
       this.rig.rightArm.shoulder.rotation.x = -0.35 + cycle * 0.65;
       this.rig.rightArm.elbow.rotation.x = -1.1;
     } else {
-      const leanFactor = THREE.MathUtils.clamp(-state.bankAngleDeg / 35, 0, 1);
-      this.rig.leftArm.shoulder.rotation.z = -THREE.MathUtils.lerp(0.22, 0.92, leanFactor);
-      this.rig.leftArm.shoulder.rotation.x = THREE.MathUtils.lerp(-0.35, -0.55, leanFactor);
-      this.rig.leftArm.elbow.rotation.x = THREE.MathUtils.lerp(-0.75, -0.18, leanFactor);
+      const leanTouch = THREE.MathUtils.clamp((-state.bankAngleDeg - 13) / 22, 0, 1);
+      const speedTouch = THREE.MathUtils.clamp((state.speedMps - 7.5) / 5.5, 0, 1);
+      const targetTouch = state.bankAngleDeg < -10 ? THREE.MathUtils.clamp(leanTouch * 0.68 + speedTouch * 0.42, 0, 1) : 0;
+      this.fingerTouchBlend = THREE.MathUtils.lerp(this.fingerTouchBlend, targetTouch, Math.min(1, dt * 10));
+
+      this.rig.leftArm.shoulder.rotation.z = -THREE.MathUtils.lerp(0.20, 1.08, this.fingerTouchBlend);
+      this.rig.leftArm.shoulder.rotation.x = THREE.MathUtils.lerp(-0.35, -0.78, this.fingerTouchBlend);
+      this.rig.leftArm.elbow.rotation.x = THREE.MathUtils.lerp(-0.75, -0.10, this.fingerTouchBlend);
+      this.rig.leftArm.wrist.rotation.z = THREE.MathUtils.lerp(0, 0.48, this.fingerTouchBlend);
+      this.rig.leftArm.wrist.rotation.x = THREE.MathUtils.lerp(0, -0.24, this.fingerTouchBlend);
 
       this.rig.rightArm.shoulder.rotation.x = 0.85 + cycle * 0.28;
       this.rig.rightArm.shoulder.rotation.z = 0.25;
@@ -107,13 +118,18 @@ export class SkaterVisualController {
     this.root.updateMatrixWorld(true);
     const left = new THREE.Vector3();
     const right = new THREE.Vector3();
+    const leftFinger = new THREE.Vector3();
     this.rig.leftLeg.bladeMarker.getWorldPosition(left);
     this.rig.rightLeg.bladeMarker.getWorldPosition(right);
+    this.rig.leftArm.fingerTipMarker.getWorldPosition(leftFinger);
+    const fingerTouching = this.fingerTouchBlend > 0.42 || leftFinger.y < 0.14;
     return {
       left,
       right,
+      leftFinger,
       leftPushing: this.leftPushAmount > 0.35,
       rightPushing: this.rightPushAmount > 0.35,
+      fingerTouching,
     };
   }
 
@@ -159,16 +175,16 @@ export class SkaterVisualController {
     leg.knee.rotation.x = THREE.MathUtils.lerp(glideKnee, 0.22, push);
   }
 
-  private applyCrossoverPose(cycle: number): void {
+  private applyCrossoverPose(cycle: number, intensity: number): void {
     const cross = (cycle + 1) * 0.5; // 0..1
     // Right leg (-X) steps across in front toward left (+X -> positive Z rotation)
-    this.rig.rightLeg.hip.rotation.x = THREE.MathUtils.lerp(-0.55, -0.98, cross);
-    this.rig.rightLeg.hip.rotation.z = THREE.MathUtils.lerp(-0.18, 0.34, cross);
-    this.rig.rightLeg.knee.rotation.x = THREE.MathUtils.lerp(0.85, 1.15, cross);
+    this.rig.rightLeg.hip.rotation.x = THREE.MathUtils.lerp(-0.55, -0.98 * intensity, cross);
+    this.rig.rightLeg.hip.rotation.z = THREE.MathUtils.lerp(-0.18, 0.36 * intensity, cross);
+    this.rig.rightLeg.knee.rotation.x = THREE.MathUtils.lerp(0.85, 1.18, cross);
 
     // Left leg (+X) pushes underneath toward left/outward (+X -> positive Z rotation)
-    this.rig.leftLeg.hip.rotation.x = THREE.MathUtils.lerp(-0.72, 0.38, cross);
-    this.rig.leftLeg.hip.rotation.z = THREE.MathUtils.lerp(0.08, 0.44, cross);
+    this.rig.leftLeg.hip.rotation.x = THREE.MathUtils.lerp(-0.72, 0.38 * intensity, cross);
+    this.rig.leftLeg.hip.rotation.z = THREE.MathUtils.lerp(0.08, 0.44 * intensity, cross);
     this.rig.leftLeg.knee.rotation.x = THREE.MathUtils.lerp(1.05, 0.32, cross);
   }
 }

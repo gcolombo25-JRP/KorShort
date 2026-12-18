@@ -8,6 +8,7 @@ import { SkaterPhysics } from './physics/SkaterPhysics';
 import { TrackModel } from './physics/TrackModel';
 import { CameraRigController } from './camera/CameraRigController';
 import { DebugHud } from './ui/DebugHud';
+import { IceEffectsController } from './visual/IceEffectsController';
 import { SkaterVisualController } from './visual/SkaterVisualController';
 import { buildTrackScene } from './visual/TrackSceneBuilder';
 
@@ -71,6 +72,7 @@ appEl.appendChild(renderer.domElement);
 
 const skaterVisual = new SkaterVisualController();
 scene.add(skaterVisual.root);
+const iceEffects = new IceEffectsController(scene);
 const cameraRig = new CameraRigController(camera);
 
 const keyboardInput = new KeyboardInputProvider(() => config);
@@ -92,6 +94,10 @@ const hud = new DebugHud(appEl, config, {
   onLockLandscape: () => {
     void lockLandscapeMode();
   },
+  onToggleCamera: () => {
+    const mode = cameraRig.toggleViewMode();
+    hud.syncCameraLabel(mode);
+  },
   onTogglePreset: () => {
     presetId = presetId === 'handheld' ? 'tvRemote' : 'handheld';
     config = clonePreset(presetId);
@@ -106,7 +112,10 @@ const hud = new DebugHud(appEl, config, {
     }
     hud.syncPresetLabel(presetId, activeInput.name);
   },
-  onResetRace: () => physics.reset(),
+  onResetRace: () => {
+    physics.reset();
+    iceEffects.reset();
+  },
   onCrouchChange: (held) => activeInput.setCrouchHeld(held),
   onLungeTap: () => activeInput.triggerLunge(),
   onTuningChange: (patch) => {
@@ -128,6 +137,7 @@ function animate(now: number): void {
   const input = activeInput.sample(dt);
   const state = physics.update(dt, input, config);
   skaterVisual.update(dt, state);
+  iceEffects.update(dt, state, skaterVisual.getBladeWorldPositions());
   cameraRig.update(dt, state);
   hud.update(state, input);
 

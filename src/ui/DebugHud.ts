@@ -6,6 +6,7 @@ export interface HudCallbacks {
   onCalibrate: () => void;
   onRequestGyro: () => void;
   onLockLandscape: () => void;
+  onToggleCamera: () => void;
   onTogglePreset: () => void;
   onToggleInputSource: () => void;
   onResetRace: () => void;
@@ -21,6 +22,7 @@ export class DebugHud {
   private readonly timeEl: HTMLElement;
   private readonly modeBtn: HTMLButtonElement;
   private readonly presetBtn: HTMLButtonElement;
+  private readonly camBtn: HTMLButtonElement;
   private readonly gyroBtn: HTMLButtonElement;
   private readonly rollValEl: HTMLElement;
   private readonly yawValEl: HTMLElement;
@@ -40,6 +42,7 @@ export class DebugHud {
         <div class="hud-actions">
           <button id="btn-gyro" class="btn accent">자이로 켜기</button>
           <button id="btn-landscape" class="btn">가로 고정</button>
+          <button id="btn-cam" class="btn">시점: 추적</button>
           <button id="btn-cal" class="btn">영점 보정</button>
           <button id="btn-preset" class="btn">휴대 5-15°</button>
           <button id="btn-mode" class="btn">KEY</button>
@@ -92,6 +95,7 @@ export class DebugHud {
     this.timeEl = this.q('#hud-time');
     this.modeBtn = this.q('#btn-mode');
     this.presetBtn = this.q('#btn-preset');
+    this.camBtn = this.q('#btn-cam');
     this.gyroBtn = this.q('#btn-gyro');
     this.rollValEl = this.q('#hud-roll');
     this.yawValEl = this.q('#hud-yaw');
@@ -103,6 +107,7 @@ export class DebugHud {
     this.q('#btn-cal').addEventListener('click', cb.onCalibrate);
     this.gyroBtn.addEventListener('click', cb.onRequestGyro);
     this.q('#btn-landscape').addEventListener('click', cb.onLockLandscape);
+    this.camBtn.addEventListener('click', cb.onToggleCamera);
     this.presetBtn.addEventListener('click', cb.onTogglePreset);
     this.modeBtn.addEventListener('click', cb.onToggleInputSource);
     this.q('#btn-reset').addEventListener('click', cb.onResetRace);
@@ -128,6 +133,10 @@ export class DebugHud {
   public syncPresetLabel(presetId: SensitivityPresetId, inputName: string): void {
     this.presetBtn.textContent = presetId === 'handheld' ? '휴대 5-15°' : 'TV 15-35°';
     this.modeBtn.textContent = inputName === 'LocalGyro' ? 'GYRO' : 'KEY';
+  }
+
+  public syncCameraLabel(mode: 'chase' | 'bladeFocus'): void {
+    this.camBtn.textContent = mode === 'bladeFocus' ? '시점: 발동작' : '시점: 추적';
   }
 
   public update(state: SkaterState, input: SkaterControlInput): void {

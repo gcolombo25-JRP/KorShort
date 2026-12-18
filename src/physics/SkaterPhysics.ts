@@ -17,6 +17,8 @@ export interface SkaterState {
   isCrossover: boolean;
   crouching: boolean;
   lungeActive: boolean;
+  activePushFoot: 'left' | 'right';
+  pushImpulseAgeSec: number;
   sample: TrackSample;
 }
 
@@ -36,6 +38,8 @@ export class SkaterPhysics {
   private crossoverTimerSec = 0;
   private inSweetSpot = false;
   private slipWarning = 0;
+  private activePushFoot: 'left' | 'right' = 'right';
+  private pushImpulseAgeSec = 1.0;
 
   constructor(track: TrackModel) {
     this.track = track;
@@ -56,6 +60,8 @@ export class SkaterPhysics {
     this.crossoverTimerSec = 0;
     this.inSweetSpot = false;
     this.slipWarning = 0;
+    this.activePushFoot = 'right';
+    this.pushImpulseAgeSec = 1.0;
   }
 
   public update(dt: number, input: SkaterControlInput, cfg: TuningConfig): SkaterState {
@@ -63,6 +69,7 @@ export class SkaterPhysics {
     this.lapTimeSec += safeDt;
     if (this.lungeTimerSec > 0) this.lungeTimerSec = Math.max(0, this.lungeTimerSec - safeDt);
     if (this.crossoverTimerSec > 0) this.crossoverTimerSec = Math.max(0, this.crossoverTimerSec - safeDt);
+    this.pushImpulseAgeSec += safeDt;
 
     if (input.lungeTriggered && this.lungeTimerSec <= 0) {
       this.lungeTimerSec = 0.45;
@@ -75,6 +82,11 @@ export class SkaterPhysics {
     if (input.cadence.isWaggle) {
       this.speedMps = Math.max(2.5, this.speedMps - cfg.waggleDecelMps2 * safeDt);
     } else if (input.cadence.pulse > 0) {
+      if (input.yawDeg < -0.5) this.activePushFoot = 'left';
+      else if (input.yawDeg > 0.5) this.activePushFoot = 'right';
+      else this.activePushFoot = this.activePushFoot === 'left' ? 'right' : 'left';
+      this.pushImpulseAgeSec = 0;
+
       const isLeftLean = input.rollDeg < -cfg.cornerSweetSpotMinDeg * 0.6;
       if (currentSample.isCorner && isLeftLean) {
         this.speedMps += cfg.crossoverImpulseMps * input.cadence.pulse;
@@ -178,6 +190,8 @@ export class SkaterPhysics {
       isCrossover: this.crossoverTimerSec > 0,
       crouching: input.crouchHeld,
       lungeActive: this.lungeTimerSec > 0,
+      activePushFoot: this.activePushFoot,
+      pushImpulseAgeSec: this.pushImpulseAgeSec,
       sample: this.track.sampleAt(this.s, this.lateralOffset),
     };
   }

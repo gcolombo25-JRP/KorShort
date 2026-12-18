@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import './style.css';
 import { clonePreset, type SensitivityPresetId, type TuningConfig } from './config/tuningConfig';
 import type { ISkaterInputProvider } from './input/ISkaterInputProvider';
+import { DemoInputProvider } from './input/DemoInputProvider';
 import { KeyboardInputProvider } from './input/KeyboardInputProvider';
 import { LocalGyroInputProvider } from './input/LocalGyroInputProvider';
-import { SkaterPhysics } from './physics/SkaterPhysics';
+import { VirtualPhoneInputProvider } from './input/VirtualPhoneInputProvider';
+import { SkaterPhysics, type SkaterState } from './physics/SkaterPhysics';
 import { TrackModel } from './physics/TrackModel';
 import { CameraRigController } from './camera/CameraRigController';
 import { DebugHud } from './ui/DebugHud';
+import { VirtualPhonePanel } from './ui/VirtualPhonePanel';
 import { IceEffectsController } from './visual/IceEffectsController';
 import { SkaterVisualController } from './visual/SkaterVisualController';
 import { buildTrackScene } from './visual/TrackSceneBuilder';
@@ -75,8 +78,18 @@ scene.add(skaterVisual.root);
 const iceEffects = new IceEffectsController(scene);
 const cameraRig = new CameraRigController(camera);
 
+let latestState: SkaterState | null = null;
 const keyboardInput = new KeyboardInputProvider(() => config);
 const gyroInput = new LocalGyroInputProvider(() => config);
+const virtualPhoneInput = new VirtualPhoneInputProvider(() => config);
+const demoInput = new DemoInputProvider(
+  () => config,
+  () => ({
+    isCorner: latestState?.sample.isCorner ?? false,
+    lateralOffset: latestState?.lateralOffset ?? 1.0,
+    speedMps: latestState?.speedMps ?? 6.0,
+  }),
+);
 let activeInput: ISkaterInputProvider = keyboardInput;
 void keyboardInput.start();
 
@@ -88,6 +101,7 @@ const hud = new DebugHud(appEl, config, {
     if (state === 'granted') {
       activeInput = gyroInput;
       gyroInput.calibrateZero();
+      hud.syncDemoButton(false);
       hud.syncPresetLabel(presetId, activeInput.name);
     }
   },
@@ -98,15 +112,38 @@ const hud = new DebugHud(appEl, config, {
     const mode = cameraRig.toggleViewMode();
     hud.syncCameraLabel(mode);
   },
+  onToggleDemo: () => {
+    if (activeInput === demoInput) {
+      activeInput = keyboardInput;
+      hud.syncDemoButton(false);
+    } else {
+      activeInput = demoInput;
+      void demoInput.start();
+      hud.syncDemoButton(true);
+    }
+    hud.syncPresetLabel(presetId, activeInput.name);
+  },
+  onToggleVirtualPhone: () => {
+    const visible = vphonePanel.toggleVisible();
+    hud.syncVirtualPhoneButton(visible);
+    if (visible && activeInput !== demoInput) {
+      activeInput = virtualPhoneInput;
+      hud.syncPresetLabel(presetId, activeInput.name);
+    }
+  },
   onTogglePreset: () => {
     presetId = presetId === 'handheld' ? 'tvRemote' : 'handheld';
     config = clonePreset(presetId);
     hud.syncPresetLabel(presetId, activeInput.name);
   },
   onToggleInputSource: async () => {
+    if (activeInput === demoInput) {
+      hud.syncDemoButton(false);
+    }
     if (activeInput === keyboardInput) {
       const state = await gyroInput.start();
       if (state === 'granted') activeInput = gyroInput;
+      else activeInput = virtualPhoneInput;
     } else {
       activeInput = keyboardInput;
     }
@@ -123,6 +160,14 @@ const hud = new DebugHud(appEl, config, {
   },
 });
 
+const vphonePanel = new VirtualPhonePanel(appEl, virtualPhoneInput, () => {
+  if (activeInput !== virtualPhoneInput) {
+    activeInput = virtualPhoneInput;
+    hud.syncDemoButton(false);
+    hud.syncPresetLabel(presetId, activeInput.name);
+  }
+});
+
 hud.syncPresetLabel(presetId, activeInput.name);
 
 window.addEventListener('resize', applyViewportSize);
@@ -136,10 +181,16 @@ function animate(now: number): void {
 
   const input = activeInput.sample(dt);
   const state = physics.update(dt, input, config);
+  latestState = state;
   skaterVisual.update(dt, state);
   iceEffects.update(dt, state, skaterVisual.getBladeWorldPositions());
   cameraRig.update(dt, state);
   hud.update(state, input);
+  if (activeInput === demoInput) {
+    vphonePanel.updateVisual(demoInput.getVisualAngles());
+  } else {
+    vphonePanel.updateVisual(virtualPhoneInput.getVisualAngles());
+  }
 
   renderer.render(scene, camera);
 }

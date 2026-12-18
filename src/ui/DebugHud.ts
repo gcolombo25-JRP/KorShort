@@ -7,6 +7,8 @@ export interface HudCallbacks {
   onRequestGyro: () => void;
   onLockLandscape: () => void;
   onToggleCamera: () => void;
+  onToggleDemo: () => void;
+  onToggleVirtualPhone: () => void;
   onTogglePreset: () => void;
   onToggleInputSource: () => void;
   onResetRace: () => void;
@@ -23,6 +25,8 @@ export class DebugHud {
   private readonly modeBtn: HTMLButtonElement;
   private readonly presetBtn: HTMLButtonElement;
   private readonly camBtn: HTMLButtonElement;
+  private readonly demoBtn: HTMLButtonElement;
+  private readonly vphoneBtn: HTMLButtonElement;
   private readonly gyroBtn: HTMLButtonElement;
   private readonly rollValEl: HTMLElement;
   private readonly yawValEl: HTMLElement;
@@ -40,6 +44,8 @@ export class DebugHud {
         <div class="hud-stat"><span class="lbl">LAP</span><strong id="hud-lap">1</strong></div>
         <div class="hud-stat"><span class="lbl">TIME</span><strong id="hud-time">0.00s</strong></div>
         <div class="hud-actions">
+          <button id="btn-demo" class="btn">데모: OFF</button>
+          <button id="btn-vphone" class="btn">가상폰</button>
           <button id="btn-gyro" class="btn accent">자이로 켜기</button>
           <button id="btn-landscape" class="btn">가로 고정</button>
           <button id="btn-cam" class="btn">시점: 추적</button>
@@ -96,6 +102,8 @@ export class DebugHud {
     this.modeBtn = this.q('#btn-mode');
     this.presetBtn = this.q('#btn-preset');
     this.camBtn = this.q('#btn-cam');
+    this.demoBtn = this.q('#btn-demo');
+    this.vphoneBtn = this.q('#btn-vphone');
     this.gyroBtn = this.q('#btn-gyro');
     this.rollValEl = this.q('#hud-roll');
     this.yawValEl = this.q('#hud-yaw');
@@ -108,6 +116,8 @@ export class DebugHud {
     this.gyroBtn.addEventListener('click', cb.onRequestGyro);
     this.q('#btn-landscape').addEventListener('click', cb.onLockLandscape);
     this.camBtn.addEventListener('click', cb.onToggleCamera);
+    this.demoBtn.addEventListener('click', cb.onToggleDemo);
+    this.vphoneBtn.addEventListener('click', cb.onToggleVirtualPhone);
     this.presetBtn.addEventListener('click', cb.onTogglePreset);
     this.modeBtn.addEventListener('click', cb.onToggleInputSource);
     this.q('#btn-reset').addEventListener('click', cb.onResetRace);
@@ -132,7 +142,24 @@ export class DebugHud {
 
   public syncPresetLabel(presetId: SensitivityPresetId, inputName: string): void {
     this.presetBtn.textContent = presetId === 'handheld' ? '휴대 5-15°' : 'TV 15-35°';
-    this.modeBtn.textContent = inputName === 'LocalGyro' ? 'GYRO' : 'KEY';
+    const modeLabel =
+      inputName === 'LocalGyro'
+        ? 'GYRO'
+        : inputName === 'VirtualPhone'
+          ? 'MOUSE'
+          : inputName === 'DemoMode'
+            ? 'DEMO'
+            : 'KEY';
+    this.modeBtn.textContent = modeLabel;
+  }
+
+  public syncDemoButton(active: boolean): void {
+    this.demoBtn.textContent = active ? '데모: ON' : '데모: OFF';
+    this.demoBtn.classList.toggle('active', active);
+  }
+
+  public syncVirtualPhoneButton(visible: boolean): void {
+    this.vphoneBtn.classList.toggle('active', visible);
   }
 
   public syncCameraLabel(mode: 'chase' | 'bladeFocus'): void {

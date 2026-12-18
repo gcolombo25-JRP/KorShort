@@ -3,6 +3,8 @@ import type { TuningConfig } from '../config/tuningConfig';
 import type { SkaterControlInput } from '../input/ISkaterInputProvider';
 import { TrackModel, type TrackSample } from './TrackModel';
 
+export type RacePhase = 'ready' | 'startDash' | 'racing';
+
 export interface SkaterState {
   s: number;
   lateralOffset: number;
@@ -19,6 +21,7 @@ export interface SkaterState {
   lungeActive: boolean;
   activePushFoot: 'left' | 'right';
   pushImpulseAgeSec: number;
+  racePhase: RacePhase;
   sample: TrackSample;
 }
 
@@ -40,6 +43,8 @@ export class SkaterPhysics {
   private slipWarning = 0;
   private activePushFoot: 'left' | 'right' = 'right';
   private pushImpulseAgeSec = 1.0;
+  private racePhase: RacePhase = 'ready';
+  private startDashTimerSec = 0;
 
   constructor(track: TrackModel) {
     this.track = track;
@@ -47,10 +52,10 @@ export class SkaterPhysics {
   }
 
   public reset(): void {
-    this.s = 2.0;
+    this.s = 0.2;
     this.lateralOffset = 1.2;
     this.lateralVel = 0;
-    this.speedMps = 5.5;
+    this.speedMps = 0;
     this.bankAngleDeg = 0;
     this.lap = 1;
     this.totalDistanceM = 0;
@@ -62,21 +67,65 @@ export class SkaterPhysics {
     this.slipWarning = 0;
     this.activePushFoot = 'right';
     this.pushImpulseAgeSec = 1.0;
+    this.racePhase = 'ready';
+    this.startDashTimerSec = 0;
   }
 
   public update(dt: number, input: SkaterControlInput, cfg: TuningConfig): SkaterState {
     const safeDt = Math.min(dt, 0.05);
-    this.lapTimeSec += safeDt;
     if (this.lungeTimerSec > 0) this.lungeTimerSec = Math.max(0, this.lungeTimerSec - safeDt);
     if (this.crossoverTimerSec > 0) this.crossoverTimerSec = Math.max(0, this.crossoverTimerSec - safeDt);
     this.pushImpulseAgeSec += safeDt;
+
+    const currentSample = this.track.sampleAt(this.s, this.lateralOffset);
+
+    if (this.racePhase === 'ready') {
+      const startTrigger =
+        input.cadence.pulse > 0 ||
+        input.lungeTriggered ||
+        Math.abs(input.yawDeg) > cfg.yawDeadzoneDeg + 1.5 ||
+        cfg.autoAccelerate;
+
+      if (startTrigger) {
+        this.racePhase = 'startDash';
+        this.startDashTimerSec = 2.4;
+        this.speedMps = 3.4;
+        this.pushImpulseAgeSec = 0;
+      } else {
+        return {
+          s: this.s,
+          lateralOffset: this.lateralOffset,
+          speedMps: 0,
+          bankAngleDeg: 0,
+          lap: this.lap,
+          totalDistanceM: 0,
+          lapTimeSec: 0,
+          bestLapSec: this.bestLapSec,
+          inSweetSpot: false,
+          slipWarning: 0,
+          isCrossover: false,
+          crouching: true,
+          lungeActive: false,
+          activePushFoot: this.activePushFoot,
+          pushImpulseAgeSec: this.pushImpulseAgeSec,
+          racePhase: 'ready',
+          sample: currentSample,
+        };
+      }
+    }
+
+    this.lapTimeSec += safeDt;
+    if (this.racePhase === 'startDash') {
+      this.startDashTimerSec -= safeDt;
+      if (this.startDashTimerSec <= 0 || this.speedMps >= 10.8) {
+        this.racePhase = 'racing';
+      }
+    }
 
     if (input.lungeTriggered && this.lungeTimerSec <= 0) {
       this.lungeTimerSec = 0.45;
       this.speedMps = Math.min(cfg.maxSpeedMps, this.speedMps + 0.55);
     }
-
-    const currentSample = this.track.sampleAt(this.s, this.lateralOffset);
 
     // 1. Propulsion & Anti-Waggle
     if (input.cadence.isWaggle) {
@@ -88,11 +137,12 @@ export class SkaterPhysics {
       this.pushImpulseAgeSec = 0;
 
       const isLeftLean = input.rollDeg < -cfg.cornerSweetSpotMinDeg * 0.6;
+      const startBoost = this.racePhase === 'startDash' ? 1.45 : 1.0;
       if (currentSample.isCorner && isLeftLean) {
         this.speedMps += cfg.crossoverImpulseMps * input.cadence.pulse;
         this.crossoverTimerSec = 0.35;
       } else {
-        this.speedMps += cfg.strideImpulseMps * input.cadence.pulse;
+        this.speedMps += cfg.strideImpulseMps * startBoost * input.cadence.pulse;
       }
     }
 
@@ -192,6 +242,7 @@ export class SkaterPhysics {
       lungeActive: this.lungeTimerSec > 0,
       activePushFoot: this.activePushFoot,
       pushImpulseAgeSec: this.pushImpulseAgeSec,
+      racePhase: this.racePhase,
       sample: this.track.sampleAt(this.s, this.lateralOffset),
     };
   }

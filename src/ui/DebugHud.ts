@@ -184,7 +184,13 @@ export class DebugHud {
     this.cadenceBarEl.style.width = `${cadPct}%`;
     this.cadenceBarEl.style.background = input.cadence.isWaggle ? '#ef4444' : '#22c55e';
 
-    if (input.cadence.isWaggle) {
+    if (state.racePhase === 'ready') {
+      this.statusTagEl.textContent = 'START READY';
+      this.statusTagEl.className = 'status-tag gold';
+    } else if (state.racePhase === 'startDash') {
+      this.statusTagEl.textContent = 'START DASH!';
+      this.statusTagEl.className = 'status-tag gold';
+    } else if (input.cadence.isWaggle) {
       this.statusTagEl.textContent = 'WAGGLE!';
       this.statusTagEl.className = 'status-tag warn';
     } else if (state.slipWarning > 0.1) {
